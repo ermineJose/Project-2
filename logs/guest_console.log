@@ -1,0 +1,113 @@
+Script started on 2026-02-25 20:59:21+05:30 [COMMAND="qemu-system-x86_64     -enable-kvm     -m 256     -smp 1     -cpu host     -machine q35     -cdrom '/home/almamargaret/stage2-fault-lab/images/alpine-virt.iso'     -drive 'file=/home/almamargaret/stage2-fault-lab/images/guest-disk.qcow2,format=qcow2,if=virtio'     -drive 'file=/home/almamargaret/stage2-fault-lab/images/testcode.img,format=raw,if=virtio,readonly=on'     -boot d     -nographic     -serial mon:stdio     -d guest_errors,unimp     -D '/home/almamargaret/stage2-fault-lab/logs/qemu_x86.log'" TERM="xterm-256color" TTY="/dev/pts/11" COLUMNS="184" LINES="49"]
+c[?7l[2J[0mSeaBIOS (version rel-1.16.3-0-ga6ed6b701f0a-prebuilt.qemu.org)
+
+
+iPXE (http://ipxe.org) 00:02.0 CA00 PCI2.10 PnP PMM+0EFD0C80+0EF30C80 CA00
+Press Ctrl-B to configure iPXE (PCI 00:02.0)...                                                                               
+
+
+Booting from DVD/CD...
+
+ISOLINUX 6.04 6.04-pre1 ETCD Copyright (C) 1994-2015 H. Peter Anvin et a
+ISOLINUX 6.04 6.04-pre1  Copyright (C) 1994-2015 H. Peter Anvin et al
+l
+boot:boot:  
+
+c[?7l[2J
+Welcome to Alpine Linux 3.21
+Kernel 6.12.13-0-virt on an x86_64 (/dev/ttyS0)
+
+localhost login: root
+Welcome to Alpine!
+
+The Alpine Wiki contains a large amount of how-to guides and general
+information about administrating Alpine systems.
+See <https://wiki.alpinelinux.org/>.
+
+You can setup the system with the command: setup-alpine
+
+You may change this message by editing /etc/motd.
+
+localhost:~# [6n mkdir -p /mnt2 && mount /dev/vdb /mnt2
+localhost:~# [6n
+localhost:~# [6n/mnt2/fault_trigger_user
+=============================================
+  Stage-2 Translation Fault Lab (Userspace)
+  Run this as root inside a QEMU/KVM guest
+=============================================
+
+/dev/mem opened successfully.
+Guest architecture: x86_64
+
+=== Test 1: Read Normal Guest RAM (GPA 0x1000) ===
+  This address is within guest RAM.
+  Stage-1: VA -> GPA 0x1000  (guest page table)
+  Stage-2: GPA 0x1000 -> HPA (hypervisor maps this to real RAM)
+  Expected: SUCCESS - both stages have valid mappings.
+
+  Probing GPA 0x1000 (low RAM)...
+  -> Read OK: 0x00000000
+     (Hypervisor allowed or emulated this access)
+
+=== Test 2: Read MMIO Region ===
+  x86: Reading HPET at GPA 0xFED00000
+  Stage-2 (EPT) marks this as MMIO -> causes VMEXIT.
+  KVM/QEMU emulates the HPET and returns a value.
+
+  Probing GPA 0xfed00000 (HPET MMIO)...
+  -> Read OK: 0x8086a201
+     (Hypervisor allowed or emulated this access)
+
+  Also trying LAPIC at GPA 0xFEE00000...
+  Probing GPA 0xfee00000 (LAPIC MMIO)...
+  -> Read OK: 0xffffffff
+     (Hypervisor allowed or emulated this access)
+
+=== Test 3: Access Beyond Guest RAM (GPA 0x40000000) ===
+  The guest has limited RAM (e.g., 256MB).
+  GPA 0x40000000 is beyond what the hypervisor allocated.
+  Stage-2 has NO mapping -> fault traps to hypervisor.
+  Hypervisor may: inject fault back, return 0xFF, or ignore.
+
+  Probing GPA 0x40000000 (beyond RAM)...
+  -> Read OK: 0x00000000
+     (Hypervisor allowed or emulated this access)
+
+=== Test 4: Access Firmware ROM Region ===
+  x86 BIOS ROM lives at GPA 0xF0000-0xFFFFF.
+  This is mapped read-only in Stage-2.
+  Reading should work; writing would cause a fault.
+
+  Probing GPA 0xf0000 (BIOS ROM)...
+  -> Read OK: 0x0a297464
+     (Hypervisor allowed or emulated this access)
+
+=== Test 5: Access PCI MMIO Hole ===
+  PCI Express config space (ECAM) at GPA 0xb0000000
+  Stage-2 intercepts this -> KVM exits -> QEMU emulates PCI.
+
+  Probing GPA 0xb0000000 (PCI ECAM)...
+  -> mmap FAILED: Operation not permitted
+     (Kernel or hypervisor blocked access to this region)
+
+=== Test 6: Write to Read-Only Memory (mprotect) ===
+  Allocate memory, mark read-only, then write.
+  Stage-1 fault: guest kernel handles this (SIGSEGV).
+  This does NOT reach Stage-2 - it's a guest-internal fault.
+  LESSON: Not all faults involve the hypervisor!
+
+  Write succeeded while page is RW.
+  Page marked read-only via mprotect.
+  Attempting write to read-only page...
+  -> FAULT! Signal 11 - Stage-1 caught it (guest kernel).
+     Hypervisor was NOT involved. Guest handled it.
+
+=============================================
+  All tests done! Now check the HOST:
+    host$ dmesg | grep -i kvm
+    host$ cat /sys/kernel/debug/kvm/*/vcpu0/stat*
+    host$ perf stat -e 'kvm:*' -a sleep 1
+=============================================
+localhost:~# [6nQEMU: Terminated
+
+Script done on 2026-02-25 21:00:24+05:30 [COMMAND_EXIT_CODE="0"]

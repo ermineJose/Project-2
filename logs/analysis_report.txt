@@ -1,0 +1,133 @@
+
+======================================================================
+  STAGE-2 TRANSLATION FAULT LAB - ANALYSIS REPORT
+======================================================================
+
+  SUMMARY
+  ----------------------------------------
+  Total events parsed: 7
+    STAGE2: 6 events
+    STAGE1: 1 events
+
+  Event types:
+    MMIO Read (Guest Console): 3
+    RAM Read (Guest Console): 2
+    Access Denied by Guest Kernel: 1
+    VMPort Access: 1
+
+
+  STAGE-2 EVENTS (The interesting ones!)
+  ----------------------------------------
+  Found 6 Stage-2 translation events.
+
+
+  --- RAM Read (Guest Console) (2 occurrences) ---
+
+  Example 1:
+    Address: 0x1000
+    What happened:
+      Guest read from GPA 0x1000 (Legacy region (real-mode IVT, BIOS data, VGA) / low RAM), got 0x00000000.
+          This is in the guest's RAM range.
+          Stage-1: VA → GPA 0x1000 (success)
+          Stage-2: GPA 0x1000 → HPA (success, mapping exists in EPT)
+          If this was the first access, it caused a demand-paging fault
+          (KVM created the EPT entry on the fly).
+
+  Example 2:
+    Address: 0x40000000
+    What happened:
+      Guest read from GPA 0x40000000 (Unknown/unmapped region / beyond RAM), got 0x00000000.
+          This is in the guest's RAM range.
+          Stage-1: VA → GPA 0x40000000 (success)
+          Stage-2: GPA 0x40000000 → HPA (success, mapping exists in EPT)
+          If this was the first access, it caused a demand-paging fault
+          (KVM created the EPT entry on the fly).
+
+  --- MMIO Read (Guest Console) (3 occurrences) ---
+
+  Example 1:
+    Address: 0xFED00000
+    What happened:
+      Guest read from GPA 0xFED00000 (HPET MMIO / HPET MMIO), got 0x8086a201.
+          This is an MMIO address — there is no real RAM here.
+          Stage-1: VA → GPA 0xFED00000 (guest kernel mapping, success)
+          Stage-2: GPA 0xFED00000 → NO HPA MAPPING (EPT/NPT violation!)
+          → VMEXIT to KVM → QEMU emulated the device → returned 0x8086a201
+          The guest received 0x8086a201 and continued, unaware of the trap.
+
+  Example 2:
+    Address: 0xFEE00000
+    What happened:
+      Guest read from GPA 0xFEE00000 (Local APIC MMIO / LAPIC MMIO), got 0xffffffff.
+          This is an MMIO address — there is no real RAM here.
+          Stage-1: VA → GPA 0xFEE00000 (guest kernel mapping, success)
+          Stage-2: GPA 0xFEE00000 → NO HPA MAPPING (EPT/NPT violation!)
+          → VMEXIT to KVM → QEMU emulated the device → returned 0xffffffff
+          The guest received 0xffffffff and continued, unaware of the trap.
+
+  Example 3:
+    Address: 0xF0000
+    What happened:
+      Guest read from GPA 0xF0000 (Legacy region (real-mode IVT, BIOS data, VGA) / BIOS ROM), got 0x0a297464.
+          This is an MMIO address — there is no real RAM here.
+          Stage-1: VA → GPA 0xF0000 (guest kernel mapping, success)
+          Stage-2: GPA 0xF0000 → NO HPA MAPPING (EPT/NPT violation!)
+          → VMEXIT to KVM → QEMU emulated the device → returned 0x0a297464
+          The guest received 0x0a297464 and continued, unaware of the trap.
+
+  --- VMPort Access (1 occurrences) ---
+
+  Example 1:
+    What happened:
+      Guest accessed VMware-style backdoor port (command 0x56).
+          The guest executed an I/O instruction to the VMware backdoor port.
+          KVM intercepted the I/O → VMEXIT → QEMU tried to emulate
+          but the command is unknown. This is a Stage-2 I/O intercept.
+
+
+  MEMORY REGIONS ACCESSED
+  ----------------------------------------
+    Legacy region (real-mode IVT, BIOS data, VGA): 2 accesses
+    HPET MMIO: 1 accesses
+    Local APIC MMIO: 1 accesses
+    Unknown/unmapped region: 1 accesses
+    PCI ECAM (Express Config Space): 1 accesses
+
+
+============================================================
+  KVM Statistics Explained
+============================================================
+
+
+======================================================================
+  WHAT YOU LEARNED
+======================================================================
+
+  1. TWO-STAGE TRANSLATION
+     Guest App → [Stage-1: VA→GPA] → [Stage-2: GPA→HPA] → Physical RAM
+     Stage-1 is controlled by the guest OS (its page tables).
+     Stage-2 is controlled by the hypervisor (EPT on Intel, NPT on AMD).
+
+  2. WHEN STAGE-2 FAULTS HAPPEN
+     - Guest accesses MMIO (device registers) → Stage-2 has no RAM mapping
+     - Guest accesses memory beyond its allocated RAM → no mapping exists
+     - First access to a RAM page → lazy mapping (KVM adds EPT entry on demand)
+     - Guest tries to write to read-only region → permission fault
+
+  3. WHAT HAPPENS ON A STAGE-2 FAULT
+     a) CPU detects EPT/NPT violation → exits to hypervisor (VMEXIT)
+     b) KVM examines the faulting GPA (Guest Physical Address)
+     c) If MMIO: forward to QEMU for device emulation
+     d) If valid RAM: create EPT mapping (lazy allocation)
+     e) If truly invalid: inject fault back to guest (or kill VM)
+     f) Resume guest execution
+
+  4. ARM vs x86
+     - x86: EPT (Intel) or NPT (AMD) = Stage-2 page tables
+       VMEXITs trap to VMX root mode
+     - ARM: VTTBR_EL2 holds Stage-2 tables
+       Faults trap to EL2 (hypervisor exception level)
+       ESR_EL2 tells you exactly what went wrong
+       HPFAR_EL2 gives you the faulting IPA (= GPA)
+
+======================================================================

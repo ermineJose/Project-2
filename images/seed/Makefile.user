@@ -1,0 +1,11 @@
+# Makefile for userspace fault trigger
+# Build this inside the guest VM or cross-compile
+
+CC ?= gcc
+CFLAGS = -Wall -Wextra -O2
+
+fault_trigger_user: fault_trigger_user.c
+	$(CC) $(CFLAGS) -o $@ $<
+
+clean:
+	rm -f fault_trigger_user
